@@ -119,7 +119,7 @@ def nova_sala():
         "ultima_dir": (0, 1),
         "inventario": {"amuleto": 0, "botas": 0, "elixir": 0, "cruz": 0, "espelho": 0},
         "log": ["🕯️ Sala criada. O Necromante deve preparar o cemitério."],
-        "aviso": "Necromante: selecione um elemento abaixo e toque nas casas livres para montar o cemitério."
+        "aviso": "Necromante: selecione um elemento, escolha a casa (ou toque no mapa) e clique em Aplicar."
     }
 
 def registrar_log(estado, msg):
@@ -134,7 +134,6 @@ def calcular_pontuacao(estado):
 def resolver_casa(estado, r, c, contar_movimento=True):
     if contar_movimento:
         estado["movimentos"] += 1
-
     if estado["imunidade_passos"] > 0:
         estado["imunidade_passos"] -= 1
 
@@ -225,6 +224,40 @@ def usar_reliquia(estado, tipo):
         registrar_log(estado, f"🪞 Espelho das Almas saltou para ({destino[0]+1}, {destino[1]+1}).")
         resolver_casa(estado, destino[0], destino[1], contar_movimento=False)
 
+def aplicar_edicao_mapa(estado, r, c, pincel, contagem, zonas_zumbi):
+    if not (0 <= r < LINHAS and 0 <= c < COLUNAS):
+        return False, "❌ Casa fora do tabuleiro."
+    if (r, c) in PILARES:
+        return False, "❌ Aqui há uma lápide indestrutível!"
+
+    if pincel == "apagar":
+        if (r, c) in estado["itens"]:
+            removido = estado["itens"].pop((r, c))
+            return True, f"🧹 {ITENS_INFO[removido]['nome']} removido de ({r+1}, {c+1})."
+        return False, f"ℹ️ A casa ({r+1}, {c+1}) já está vazia."
+
+    if (r, c) in estado["itens"]:
+        atual = ITENS_INFO[estado["itens"][(r, c)]]["nome"]
+        return False, f"❌ Já existe {atual} em ({r+1}, {c+1}). Use 'Remover' antes."
+
+    if pincel == "zumbi" and (r, c) in PROTEGIDAS:
+        return False, "🛡️ Área protegida ao redor da Largada ou Saída!"
+
+    if contagem[pincel] >= ITENS_INFO[pincel]["qtd"]:
+        return False, f"⚠️ Limite atingido para {ITENS_INFO[pincel]['nome']} ({ITENS_INFO[pincel]['qtd']})."
+
+    if pincel == "zumbi":
+        z = obter_zona(c)
+        if zonas_zumbi[z] >= LIMITE_ZONA[z]:
+            return False, f"⚠️ A Zona {z} já atingiu o máximo de {LIMITE_ZONA[z]} zumbis!"
+        novos = {p for p, t in estado["itens"].items() if t == "zumbi"} | {(r, c)}
+        ok, msg = validar_duas_rotas(novos)
+        if not ok:
+            return False, f"🚫 Inválido: {msg}"
+
+    estado["itens"][(r, c)] = pincel
+    return True, f"✅ {ITENS_INFO[pincel]['nome']} inserido em ({r+1}, {c+1})."
+
 # =====================================
 # ESTILO GÓTICO
 # =====================================
@@ -281,8 +314,9 @@ if estado["fase"] == "preparacao":
         st.info(estado["aviso"])
         opcoes_pincel = list(ITENS_INFO.keys()) + ["apagar"]
         pincel = st.radio(
-            "Selecione o que posicionar ao tocar no tabuleiro:",
+            "Elemento selecionado:",
             opcoes_pincel,
+            key="pincel_necromante",
             horizontal=True,
             format_func=lambda k: (
                 "🧹 Remover"
@@ -299,49 +333,26 @@ if estado["fase"] == "preparacao":
         zc3.metric("Zona 3 (Leste)", f"{zonas_zumbi[3]}/{LIMITE_ZONA[3]} 🧟")
         zc4.metric("Zona 4 (Saída)", f"{zonas_zumbi[4]}/{LIMITE_ZONA[4]} 🧟")
 
-        col_click, col_auto, col_liberar = st.columns([2, 1, 1])
-        with col_click:
-            coord_input = st.text_input("Coordenada (linha,coluna):", value="", placeholder="Toque em uma casa do mapa acima...")
-            if st.button("Aplicar na Casa", use_container_width=True) and "," in coord_input:
-                try:
-                    r, c = [int(x.strip()) for x in coord_input.split(",")[:2]]
-                    if not (0 <= r < LINHAS and 0 <= c < COLUNAS):
-                        estado["aviso"] = "❌ Casa fora do tabuleiro."
-                    elif (r, c) in PILARES:
-                        estado["aviso"] = "❌ Aqui há uma lápide indestrutível!"
-                    elif pincel == "apagar":
-                        if (r, c) in estado["itens"]:
-                            del estado["itens"][(r, c)]
-                            estado["aviso"] = f"🧹 Item removido de ({r+1}, {c+1})."
-                        else:
-                            estado["aviso"] = "ℹ️ Casa já vazia."
-                    elif (r, c) in estado["itens"]:
-                        estado["aviso"] = "❌ Já existe um elemento nessa casa!"
-                    elif (r, c) in PROTEGIDAS and pincel == "zumbi":
-                        estado["aviso"] = "🛡️ Área protegida ao redor da Largada ou Saída!"
-                    elif contagem[pincel] >= ITENS_INFO[pincel]["qtd"]:
-                        estado["aviso"] = f"⚠️ Limite atingido para {ITENS_INFO[pincel]['nome']}."
-                    elif pincel == "zumbi" and zonas_zumbi[obter_zona(c)] >= LIMITE_ZONA[obter_zona(c)]:
-                        z = obter_zona(c)
-                        estado["aviso"] = f"⚠️ Zona {z} já atingiu {LIMITE_ZONA[z]} zumbis!"
-                    else:
-                        if pincel == "zumbi":
-                            novos = {p for p, t in estado["itens"].items() if t == "zumbi"} | {(r, c)}
-                            ok, msg = validar_duas_rotas(novos)
-                            if not ok:
-                                estado["aviso"] = f"🚫 Inválido: {msg}"
-                            else:
-                                estado["itens"][(r, c)] = "zumbi"
-                                estado["aviso"] = f"✅ Zumbi em ({r+1}, {c+1}) — 2 rotas seguras mantidas."
-                        else:
-                            estado["itens"][(r, c)] = pincel
-                            estado["aviso"] = f"✅ {ITENS_INFO[pincel]['nome']} em ({r+1}, {c+1})."
-                    st.rerun()
-                except ValueError:
-                    estado["aviso"] = "❌ Coordenada inválida."
-
-        with col_auto:
+        col_r, col_c, col_ap, col_limp, col_auto, col_ini = st.columns([1, 1, 1.5, 1.2, 1.3, 1.4])
+        with col_r:
+            linha_sel = st.number_input("Linha (1-11)", min_value=1, max_value=LINHAS, value=6, step=1)
+        with col_c:
+            col_sel = st.number_input("Coluna (1-19)", min_value=1, max_value=COLUNAS, value=3, step=1)
+        with col_ap:
             st.write("")
+            if st.button("📌 Aplicar Casa", use_container_width=True):
+                ok, msg = aplicar_edicao_mapa(estado, int(linha_sel) - 1, int(col_sel) - 1, pincel, contagem, zonas_zumbi)
+                estado["aviso"] = msg
+                st.toast(msg)
+                st.rerun()
+        with col_limp:
+            st.write("")
+            if st.button("🧹 Limpar Mapa", use_container_width=True):
+                estado["itens"] = {}
+                estado["aviso"] = "🧹 Mapa limpo! Agora você pode posicionar os 24 zumbis e 9 relíquias."
+                st.toast(estado["aviso"])
+                st.rerun()
+        with col_auto:
             st.write("")
             if st.button("🎲 Preencher Auto", use_container_width=True):
                 for _ in range(300):
@@ -379,10 +390,9 @@ if estado["fase"] == "preparacao":
                                 idx += 1
                         estado["itens"] = temp
                         estado["aviso"] = "🎲 Mapa gerado com 24 zumbis, 9 relíquias e 2 rotas seguras!"
+                        st.toast(estado["aviso"])
                         st.rerun()
-
-        with col_liberar:
-            st.write("")
+        with col_ini:
             st.write("")
             completo = all(contagem[k] == ITENS_INFO[k]["qtd"] for k in ITENS_INFO)
             if st.button("⚔️ Iniciar Partida", type="primary", disabled=not completo, use_container_width=True):
@@ -470,10 +480,6 @@ else:
 payload = json.dumps({
     "cols": COLUNAS,
     "rows": LINHAS,
-    "xIni": X_INI_PCT,
-    "xFim": X_FIM_PCT,
-    "yIni": Y_INI_PCT,
-    "yFim": Y_FIM_PCT,
     "pilares": [f"{r},{c}" for r, c in PILARES],
     "protegidas": [f"{r},{c}" for r, c in PROTEGIDAS],
     "largada": f"{LARGADA[0]},{LARGADA[1]}",
@@ -529,19 +535,19 @@ for (let r = 0; r < data.rows; r++) {{
 
         if (data.interativo && !pilares.has(key)) {{
             cell.style.cursor = "pointer";
+            cell.title = `Linha ${{r+1}}, Coluna ${{c+1}}`;
             cell.onclick = () => {{
-                const inputs = window.parent.document.querySelectorAll("input[type='text']");
-                for (const inp of inputs) {{
-                    if (inp.placeholder && inp.placeholder.includes("Toque em uma casa")) {{
-                        const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
-                        nativeSetter.call(inp, key);
-                        inp.dispatchEvent(new Event("input", {{ bubbles: true }}));
-                        break;
-                    }}
+                const inputs = window.parent.document.querySelectorAll("input[type='number']");
+                if (inputs.length >= 2) {{
+                    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
+                    setter.call(inputs[0], String(r + 1));
+                    inputs[0].dispatchEvent(new Event("input", {{ bubbles: true }}));
+                    setter.call(inputs[1], String(c + 1));
+                    inputs[1].dispatchEvent(new Event("input", {{ bubbles: true }}));
                 }}
                 const btns = window.parent.document.querySelectorAll("button");
                 for (const b of btns) {{
-                    if (b.textContent && b.textContent.includes("Aplicar na Casa")) {{
+                    if (b.textContent && b.textContent.includes("Aplicar Casa")) {{
                         b.click();
                         break;
                     }}
