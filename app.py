@@ -1,5 +1,6 @@
 
 import streamlit as st
+from PIL import Image
 
 st.set_page_config(
     page_title="Cemitério das Almas",
@@ -7,54 +8,27 @@ st.set_page_config(
     layout="wide"
 )
 
+st.title("🪦 Cemitério das Almas")
+st.markdown("### *A última noite dos vivos*")
+
 st.markdown("""
 <style>
 .stApp {
-    background: linear-gradient(180deg, #080910, #171326);
+    background: #090910;
     color: #e5d9c5;
 }
-
-h1 {
+h1, h3 {
     color: #c9b58a;
-    text-align: center;
-    font-family: Georgia, serif;
-}
-
-.subtitle {
-    color: #a99bbd;
-    text-align: center;
-    font-size: 18px;
 }
 </style>
 """, unsafe_allow_html=True)
 
-st.title("🪦 Cemitério das Almas")
-st.markdown(
-    '<p class="subtitle">A última noite dos vivos</p>',
-    unsafe_allow_html=True
-)
+st.write("🌕 O cemitério aguarda suas almas...")
 
-st.divider()
+try:
+    mapa = Image.open("cemiterio.jpg")
+    st.image(mapa, use_container_width=True)
+except FileNotFoundError:
+    st.error("Não encontrei o arquivo cemiterio.jpg.")
 
-st.markdown("### 🌕 A noite está apenas começando...")
-
-st.write(
-    "Duas almas entrarão neste cemitério. "
-    "Uma conhece os seus segredos. "
-    "A outra precisará sobreviver para encontrar a saída."
-)
-
-col1, col2 = st.columns(2)
-
-with col1:
-    st.subheader("☠️ Necromante")
-    st.write("Prepare o cemitério e esconda seus perigos.")
-
-with col2:
-    st.subheader("🗡️ Caçador dos Mortos")
-    st.write("Explore o cemitério, descubra os segredos e sobreviva.")
-
-st.divider()
-
-st.info("O cemitério ainda está sendo construído...")
-
+st.caption("Mapa do Cemitério das Almas")
