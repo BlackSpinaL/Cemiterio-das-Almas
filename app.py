@@ -252,7 +252,11 @@ with st.sidebar:
         ("necromante", "cacador"),
         format_func=lambda x: "🧙‍♂️ Necromante (Monta o Mapa)" if x == "necromante" else "🗡️ Caçador dos Mortos (Explora)"
     )
-    if codigo_sala not in salas:
+    if (
+        codigo_sala not in salas
+        or "log" not in salas[codigo_sala]
+        or not isinstance(salas[codigo_sala].get("revelados"), dict)
+    ):
         salas[codigo_sala] = nova_sala()
     estado = salas[codigo_sala]
 
