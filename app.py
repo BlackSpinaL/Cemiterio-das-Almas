@@ -1,6 +1,6 @@
 import streamlit as st
 import streamlit.components.v1 as components
-from PIL import Image
+from PIL import Image, ImageDraw
 from pathlib import Path
 from collections import deque
 import base64, json, random, time
@@ -39,12 +39,11 @@ PROTEGIDAS = {
 
 LIMITE_ZONA = {1: 3, 2: 5, 3: 7, 4: 9}
 
-# Padrão de alto contraste para daltonismo: amarelo e branco alternados
 COR_ZONA = {
-    1: "rgba(255, 224, 102, 0.24)",  # Amarelo
-    2: "rgba(255, 255, 255, 0.18)",  # Branco
-    3: "rgba(255, 224, 102, 0.24)",  # Amarelo
-    4: "rgba(255, 255, 255, 0.18)",  # Branco
+    1: "rgba(255, 224, 102, 0.24)",
+    2: "rgba(255, 255, 255, 0.18)",
+    3: "rgba(255, 224, 102, 0.24)",
+    4: "rgba(255, 255, 255, 0.18)",
 }
 
 ITENS_INFO = {
@@ -107,12 +106,75 @@ def carregar_mapa_b64():
     img.save(buf, format="JPEG", quality=88)
     return base64.b64encode(buf.getvalue()).decode()
 
+def _remover_fundo_borda(img_rgba, tolerancia=26):
+    """Remove fundo sólido conectado às bordas (ex.: fundo preto de PNG/JPG)."""
+    w, h = img_rgba.size
+    px = img_rgba.load()
+
+    # Se já houver transparência real nas bordas, mantém
+    bordas_transparentes = 0
+    total_bordas = 0
+    for x in range(w):
+        for y in (0, h - 1):
+            total_bordas += 1
+            if px[x, y][3] < 20:
+                bordas_transparentes += 1
+    for y in range(h):
+        for x in (0, w - 1):
+            total_bordas += 1
+            if px[x, y][3] < 20:
+                bordas_transparentes += 1
+    if total_bordas > 0 and (bordas_transparentes / total_bordas) > 0.65:
+        return img_rgba
+
+    # Flood fill a partir das bordas usando cor de referência do canto superior esquerdo
+    ref_r, ref_g, ref_b, _ = px[0, 0]
+    if max(ref_r, ref_g, ref_b) > 70:
+        return img_rgba
+
+    visitado = [[False] * h for _ in range(w)]
+    fila = deque()
+
+    for x in range(w):
+        for y in (0, h - 1):
+            if not visitado[x][y]:
+                visitado[x][y] = True
+                fila.append((x, y))
+    for y in range(h):
+        for x in (0, w - 1):
+            if not visitado[x][y]:
+                visitado[x][y] = True
+                fila.append((x, y))
+
+    while fila:
+        x, y = fila.popleft()
+        r, g, b, a = px[x, y]
+        if abs(r - ref_r) <= tolerancia and abs(g - ref_g) <= tolerancia and abs(b - ref_b) <= tolerancia:
+            px[x, y] = (r, g, b, 0)
+            for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                nx, ny = x + dx, y + dy
+                if 0 <= nx < w and 0 <= ny < h and not visitado[nx][ny]:
+                    visitado[nx][ny] = True
+                    fila.append((nx, ny))
+
+    bbox = img_rgba.getbbox()
+    if bbox:
+        pad = 2
+        img_rgba = img_rgba.crop((
+            max(0, bbox[0] - pad),
+            max(0, bbox[1] - pad),
+            min(w, bbox[2] + pad),
+            min(h, bbox[3] + pad),
+        ))
+    return img_rgba
+
 @st.cache_resource
 def carregar_cacador_b64():
     for nome in ("cacador.png", "cacador.jpg", "cacador.webp"):
         arquivo = Path(nome)
         if arquivo.exists():
             img = Image.open(arquivo).convert("RGBA")
+            img = _remover_fundo_borda(img, tolerancia=28)
             buf = BytesIO()
             img.save(buf, format="PNG")
             return base64.b64encode(buf.getvalue()).decode()
@@ -287,6 +349,18 @@ def aplicar_edicao_mapa(estado, r, c, pincel, contagem, zonas_zumbi):
     estado["ultima_edicao"] = (r, c)
     return True, f"✅ {ITENS_INFO[pincel]['nome']} inserido em L{r+1}, C{c+1} (Zona {zona_casa})."
 
+def garantir_sala(codigo):
+    if (
+        codigo not in salas
+        or "log" not in salas[codigo]
+        or not isinstance(salas[codigo].get("revelados"), dict)
+        or "historico_edicoes" not in salas[codigo]
+        or "placar" not in salas[codigo]
+        or "casa_selecionada" not in salas[codigo]
+    ):
+        salas[codigo] = nova_sala()
+    return salas[codigo]
+
 # =====================================
 # ESTILO GÓTICO
 # =====================================
@@ -309,26 +383,67 @@ if not mapa_b64:
 cacador_b64 = carregar_cacador_b64()
 
 # =====================================
+# TELA INICIAL (LOBBY DE ESCOLHA)
+# =====================================
+params = st.query_params
+sala_query = params.get("sala", "ALMAS01").strip().upper() or "ALMAS01"
+papel_query = params.get("papel", "")
+
+if "entrou_na_sala" not in st.session_state:
+    st.session_state["entrou_na_sala"] = False
+if "codigo_sala" not in st.session_state:
+    st.session_state["codigo_sala"] = sala_query
+if "papel" not in st.session_state:
+    st.session_state["papel"] = papel_query if papel_query in ("necromante", "cacador") else "necromante"
+
+if not st.session_state["entrou_na_sala"]:
+    st.markdown("### Escolha sua sala e seu papel antes de entrar")
+    with st.container(border=True):
+        sala_lobby = st.text_input("Código da Sala:", value=st.session_state["codigo_sala"]).strip().upper() or "ALMAS01"
+        papel_lobby = st.radio(
+            "Seu Papel:",
+            ("necromante", "cacador"),
+            index=0 if st.session_state["papel"] == "necromante" else 1,
+            format_func=lambda x: "🧙‍♂️ Necromante (Monta o Mapa e controla os zumbis)" if x == "necromante" else "🏹 Caçador dos Mortos (Explora o cemitério)"
+        )
+        estado_prev = garantir_sala(sala_lobby)
+        st.caption(f"Estado atual da sala **{sala_lobby}**: fase **{estado_prev['fase']}** • placar Necro {estado_prev['placar']['necromante']} x {estado_prev['placar']['cacador']} Caçador.")
+        if st.button("🚪 Entrar na Sala", type="primary", use_container_width=True):
+            st.session_state["codigo_sala"] = sala_lobby
+            st.session_state["papel"] = papel_lobby
+            st.session_state["entrou_na_sala"] = True
+            st.query_params["sala"] = sala_lobby
+            st.query_params["papel"] = papel_lobby
+            st.rerun()
+    st.stop()
+
+codigo_sala = st.session_state["codigo_sala"]
+papel = st.session_state["papel"]
+estado = garantir_sala(codigo_sala)
+
+# =====================================
 # BARRA LATERAL (MENU + INSTRUÇÕES)
 # =====================================
 with st.sidebar:
     st.header("🕯️ Sala Multiplayer")
-    codigo_sala = st.text_input("Código da Sala:", value="ALMAS01").strip().upper()
-    papel = st.radio(
+    novo_codigo = st.text_input("Código da Sala:", value=codigo_sala, key="sidebar_sala").strip().upper() or "ALMAS01"
+    novo_papel = st.radio(
         "Seu Papel:",
         ("necromante", "cacador"),
+        index=0 if papel == "necromante" else 1,
+        key="sidebar_papel",
         format_func=lambda x: "🧙‍♂️ Necromante (Monta o Mapa)" if x == "necromante" else "🏹 Caçador dos Mortos (Explora)"
     )
-    if (
-        codigo_sala not in salas
-        or "log" not in salas[codigo_sala]
-        or not isinstance(salas[codigo_sala].get("revelados"), dict)
-        or "historico_edicoes" not in salas[codigo_sala]
-        or "placar" not in salas[codigo_sala]
-        or "casa_selecionada" not in salas[codigo_sala]
-    ):
-        salas[codigo_sala] = nova_sala()
-    estado = salas[codigo_sala]
+    if novo_codigo != codigo_sala or novo_papel != papel:
+        st.session_state["codigo_sala"] = novo_codigo
+        st.session_state["papel"] = novo_papel
+        st.query_params["sala"] = novo_codigo
+        st.query_params["papel"] = novo_papel
+        st.rerun()
+
+    if st.button("🚪 Voltar para Tela de Escolha", use_container_width=True):
+        st.session_state["entrou_na_sala"] = False
+        st.rerun()
 
     p1, p2 = st.columns(2)
     p1.metric("🧙‍♂️ Necro", estado["placar"]["necromante"])
@@ -336,6 +451,9 @@ with st.sidebar:
 
     auto_sync = st.checkbox("🔁 Sincronizar sala (3s)", value=False)
     mostrar_zonas = st.checkbox("🟨⬜ Mostrar zonas (alto contraste)", value=True)
+
+    if not cacador_b64:
+        st.caption("ℹ️ `cacador.png` não encontrado na raiz; usando ícone 🏹.")
 
     c_rst, c_rev = st.columns(2)
     with c_rst:
@@ -709,13 +827,17 @@ for (let r = 0; r < data.rows; r++) {{
         }}
         if (data.cacador === key) {{
             cell.style.background = "rgba(255, 224, 102, 0.35)";
+            cell.style.border = "2px solid #ffe066";
+            cell.style.boxShadow = "0 0 10px #ffe066";
             cell.style.borderRadius = "6px";
+            cell.style.zIndex = "3";
             if (data.cacadorSprite) {{
                 const img = document.createElement("img");
                 img.src = "data:image/png;base64," + data.cacadorSprite;
-                img.style.width = "88%";
-                img.style.height = "88%";
+                img.style.width = "98%";
+                img.style.height = "98%";
                 img.style.objectFit = "contain";
+                img.style.filter = "drop-shadow(0 0 3px rgba(0,0,0,0.85))";
                 cell.innerText = "";
                 cell.appendChild(img);
             }} else {{
@@ -737,7 +859,6 @@ for (let r = 0; r < data.rows; r++) {{
                     inputs[0].dispatchEvent(new Event("change", {{ bubbles: true }}));
                     setter.call(inputs[1], String(c + 1));
                     inputs[1].dispatchEvent(new Event("input", {{ bubbles: true }}));
-                    setter.call(inputs[1], String(c + 1));
                     inputs[1].dispatchEvent(new Event("change", {{ bubbles: true }}));
                 }}
                 cell.style.outline = "2px solid #ffe066";
