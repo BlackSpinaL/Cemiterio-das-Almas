@@ -1,6 +1,6 @@
 import streamlit as st
 import streamlit.components.v1 as components
-from PIL import Image, ImageDraw
+from PIL import Image
 from pathlib import Path
 from collections import deque
 import base64, json, random, time
@@ -106,12 +106,11 @@ def carregar_mapa_b64():
     img.save(buf, format="JPEG", quality=88)
     return base64.b64encode(buf.getvalue()).decode()
 
-def _remover_fundo_borda(img_rgba, tolerancia=26):
+def _remover_fundo_borda(img_rgba, tolerancia=28):
     """Remove fundo sólido conectado às bordas (ex.: fundo preto de PNG/JPG)."""
     w, h = img_rgba.size
     px = img_rgba.load()
 
-    # Se já houver transparência real nas bordas, mantém
     bordas_transparentes = 0
     total_bordas = 0
     for x in range(w):
@@ -127,7 +126,6 @@ def _remover_fundo_borda(img_rgba, tolerancia=26):
     if total_bordas > 0 and (bordas_transparentes / total_bordas) > 0.65:
         return img_rgba
 
-    # Flood fill a partir das bordas usando cor de referência do canto superior esquerdo
     ref_r, ref_g, ref_b, _ = px[0, 0]
     if max(ref_r, ref_g, ref_b) > 70:
         return img_rgba
@@ -395,6 +393,8 @@ if "codigo_sala" not in st.session_state:
     st.session_state["codigo_sala"] = sala_query
 if "papel" not in st.session_state:
     st.session_state["papel"] = papel_query if papel_query in ("necromante", "cacador") else "necromante"
+if "pausar_sync" not in st.session_state:
+    st.session_state["pausar_sync"] = False
 
 if not st.session_state["entrou_na_sala"]:
     st.markdown("### Escolha sua sala e seu papel antes de entrar")
@@ -404,10 +404,13 @@ if not st.session_state["entrou_na_sala"]:
             "Seu Papel:",
             ("necromante", "cacador"),
             index=0 if st.session_state["papel"] == "necromante" else 1,
-            format_func=lambda x: "🧙‍♂️ Necromante (Monta o Mapa e controla os zumbis)" if x == "necromante" else "🏹 Caçador dos Mortos (Explora o cemitério)"
+            format_func=lambda x: "🧙‍♂️ Necromante (Monta o Mapa e acompanha o Caçador)" if x == "necromante" else "🏹 Caçador dos Mortos (Explora o cemitério)"
         )
         estado_prev = garantir_sala(sala_lobby)
-        st.caption(f"Estado atual da sala **{sala_lobby}**: fase **{estado_prev['fase']}** • placar Necro {estado_prev['placar']['necromante']} x {estado_prev['placar']['cacador']} Caçador.")
+        st.caption(
+            f"Estado atual da sala **{sala_lobby}**: fase **{estado_prev['fase']}** • "
+            f"placar Necro {estado_prev['placar']['necromante']} x {estado_prev['placar']['cacador']} Caçador."
+        )
         if st.button("🚪 Entrar na Sala", type="primary", use_container_width=True):
             st.session_state["codigo_sala"] = sala_lobby
             st.session_state["papel"] = papel_lobby
@@ -449,7 +452,7 @@ with st.sidebar:
     p1.metric("🧙‍♂️ Necro", estado["placar"]["necromante"])
     p2.metric("🏹 Caçador", estado["placar"]["cacador"])
 
-    auto_sync = st.checkbox("🔁 Sincronizar sala (3s)", value=False)
+    st.toggle("⏸️ Pausar sync automático", key="pausar_sync")
     mostrar_zonas = st.checkbox("🟨⬜ Mostrar zonas (alto contraste)", value=True)
 
     if not cacador_b64:
@@ -619,25 +622,33 @@ if estado["fase"] == "preparacao":
                 registrar_log(estado, "⚔️ Partida iniciada! O Caçador entrou pelo portão oeste.")
                 st.rerun()
     else:
-        st.warning("⏳ Aguardando o Necromante concluir a preparação do cemitério...")
+        with st.container(border=True):
+            st.info("⏳ **Aguardando o Necromante montar a sala...** Assim que ele clicar em Iniciar, o jogo libera aqui.")
+            if st.button("🔄 Verificar agora", use_container_width=True):
+                st.rerun()
 
 # =====================================
 # FASE 2/3: EXPLORAÇÃO E FIM
 # =====================================
 else:
+    pts = calcular_pontuacao(estado)
+    pos_r, pos_c = estado["pos_cacador"]
+
     if estado["fase"] == "fim":
-        pts = calcular_pontuacao(estado)
         if estado["resultado"] == "vitoria":
             st.success(f"🏆 Vitória do Caçador! Pontuação final: {pts} pts.")
         else:
             st.error(f"💀 Derrota do Caçador! Pontuação final: {pts} pts.")
+    elif papel == "necromante":
+        st.info(f"👁️ Acompanhando o Caçador em **L{pos_r+1}, C{pos_c+1}** • Pontuação parcial: **{pts} pts**.")
 
-    m1, m2, m3, m4, m5 = st.columns(5)
+    m1, m2, m3, m4, m5, m6 = st.columns(6)
     m1.metric("❤️ Vidas", f"{estado['vidas']}/5")
     m2.metric("👣 Movimentos", estado["movimentos"])
-    m3.metric("🥾 Passos Extra", estado["passos_extra"])
-    m4.metric("🧿 Imunidade", estado["imunidade_passos"])
-    m5.metric("🧟 Revelados", sum(1 for v in estado["revelados"].values() if v == "zumbi"))
+    m3.metric("📍 Posição", f"L{pos_r+1},C{pos_c+1}")
+    m4.metric("🥾 Extras", estado["passos_extra"])
+    m5.metric("🧿 Imunidade", estado["imunidade_passos"])
+    m6.metric("⭐ Pontos", pts)
 
     if papel == "cacador" and estado["fase"] == "exploracao":
         c_dir, c_inv = st.columns([1.1, 1.9])
@@ -877,7 +888,8 @@ with st.expander("📜 Registro da Noite", expanded=False):
     for linha in estado["log"]:
         st.write(linha)
 
-editando_agora = (papel == "necromante" and estado["fase"] == "preparacao")
-if auto_sync and estado["fase"] != "fim" and not editando_agora:
+aguardando_inicio = (papel == "cacador" and estado["fase"] == "preparacao")
+acompanhando_partida = (papel == "necromante" and estado["fase"] == "exploracao")
+if (aguardando_inicio or acompanhando_partida) and not st.session_state["pausar_sync"] and estado["fase"] != "fim":
     time.sleep(3)
     st.rerun()
