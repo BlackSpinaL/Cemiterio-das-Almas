@@ -39,11 +39,19 @@ PROTEGIDAS = {
 
 LIMITE_ZONA = {1: 3, 2: 5, 3: 7, 4: 9}
 
+# Padrão de alto contraste para daltonismo: amarelo e branco alternados
 COR_ZONA = {
-    1: "rgba(59, 155, 112, 0.14)",
-    2: "rgba(87, 147, 197, 0.14)",
-    3: "rgba(212, 154, 66, 0.15)",
-    4: "rgba(198, 106, 98, 0.16)",
+    1: "rgba(255, 224, 102, 0.24)",  # Amarelo
+    2: "rgba(255, 255, 255, 0.18)",  # Branco
+    3: "rgba(255, 224, 102, 0.24)",  # Amarelo
+    4: "rgba(255, 255, 255, 0.18)",  # Branco
+}
+
+BORDA_ZONA = {
+    1: "#ffe066",
+    2: "#ffffff",
+    3: "#ffe066",
+    4: "#ffffff",
 }
 
 ITENS_INFO = {
@@ -125,12 +133,13 @@ salas = obter_salas()
 
 def nova_sala(placar=None):
     return {
-        "fase": "preparacao",      # preparacao -> exploracao -> fim
-        "resultado": None,         # "vitoria" | "derrota" | None
-        "itens": {},               # {(r, c): tipo}
-        "historico_edicoes": [],   # [(r, c, tipo_anterior_ou_None)]
-        "ultima_edicao": None,     # (r, c)
-        "revelados": {},           # {(r, c): tipo}
+        "fase": "preparacao",
+        "resultado": None,
+        "itens": {},
+        "historico_edicoes": [],
+        "ultima_edicao": None,
+        "casa_selecionada": (5, 2),
+        "revelados": {},
         "vidas": 5,
         "movimentos": 0,
         "passos_extra": 0,
@@ -140,7 +149,7 @@ def nova_sala(placar=None):
         "inventario": {"amuleto": 0, "botas": 0, "elixir": 0, "cruz": 0, "espelho": 0},
         "placar": placar or {"necromante": 0, "cacador": 0},
         "log": ["🕯️ Sala criada. O Necromante deve preparar o cemitério."],
-        "aviso": "Necromante: veja as 4 zonas no mapa, escolha um item e aplique nas casas livres."
+        "aviso": "Necromante: escolha Linha/Coluna (ou toque no mapa), confira a casa e clique em Aplicar."
     }
 
 def registrar_log(estado, msg):
@@ -323,6 +332,7 @@ with st.sidebar:
         or not isinstance(salas[codigo_sala].get("revelados"), dict)
         or "historico_edicoes" not in salas[codigo_sala]
         or "placar" not in salas[codigo_sala]
+        or "casa_selecionada" not in salas[codigo_sala]
     ):
         salas[codigo_sala] = nova_sala()
     estado = salas[codigo_sala]
@@ -332,7 +342,7 @@ with st.sidebar:
     p2.metric("🏹 Caçador", estado["placar"]["cacador"])
 
     auto_sync = st.checkbox("🔁 Sincronizar sala (3s)", value=False)
-    mostrar_zonas = st.checkbox("🗺️ Mostrar zonas no mapa", value=True)
+    mostrar_zonas = st.checkbox("🟨⬜ Mostrar zonas (alto contraste)", value=True)
 
     c_rst, c_rev = st.columns(2)
     with c_rst:
@@ -398,21 +408,24 @@ if estado["fase"] == "preparacao":
             st.caption(f"ℹ️ **{ITENS_INFO[pincel]['nome']}**: {ITENS_INFO[pincel]['desc']}")
 
         zc1, zc2, zc3, zc4, zc5 = st.columns(5)
-        zc1.metric("🟢 Zona 1 (C1–5)", f"{zonas_zumbi[1]}/{LIMITE_ZONA[1]} 🧟")
-        zc2.metric("🔵 Zona 2 (C6–10)", f"{zonas_zumbi[2]}/{LIMITE_ZONA[2]} 🧟")
-        zc3.metric("🟡 Zona 3 (C11–15)", f"{zonas_zumbi[3]}/{LIMITE_ZONA[3]} 🧟")
-        zc4.metric("🔴 Zona 4 (C16–19)", f"{zonas_zumbi[4]}/{LIMITE_ZONA[4]} 🧟")
+        zc1.metric("🟨 Z1 (C1–5)", f"{zonas_zumbi[1]}/{LIMITE_ZONA[1]} 🧟")
+        zc2.metric("⬜ Z2 (C6–10)", f"{zonas_zumbi[2]}/{LIMITE_ZONA[2]} 🧟")
+        zc3.metric("🟨 Z3 (C11–15)", f"{zonas_zumbi[3]}/{LIMITE_ZONA[3]} 🧟")
+        zc4.metric("⬜ Z4 (C16–19)", f"{zonas_zumbi[4]}/{LIMITE_ZONA[4]} 🧟")
         zc5.metric("🛣️ Rotas", "✅ 2+" if rotas_ok else "⚠️ <2")
 
+        r_padrao, c_padrao = estado["casa_selecionada"]
         col_r, col_c, col_ap, col_desf, col_limp, col_auto, col_ini = st.columns([0.9, 0.9, 1.3, 1.1, 1.1, 1.2, 1.3])
         with col_r:
-            linha_sel = st.number_input("Linha", min_value=1, max_value=LINHAS, value=6, step=1)
+            linha_sel = st.number_input("Linha", min_value=1, max_value=LINHAS, value=r_padrao + 1, step=1, key="linha_necromante")
         with col_c:
-            col_sel = st.number_input("Coluna", min_value=1, max_value=COLUNAS, value=3, step=1)
+            col_sel = st.number_input("Coluna", min_value=1, max_value=COLUNAS, value=c_padrao + 1, step=1, key="coluna_necromante")
         with col_ap:
             st.write("")
             if st.button("📌 Aplicar", use_container_width=True):
-                ok, msg = aplicar_edicao_mapa(estado, int(linha_sel) - 1, int(col_sel) - 1, pincel, contagem, zonas_zumbi)
+                r_idx, c_idx = int(linha_sel) - 1, int(col_sel) - 1
+                estado["casa_selecionada"] = (r_idx, c_idx)
+                ok, msg = aplicar_edicao_mapa(estado, r_idx, c_idx, pincel, contagem, zonas_zumbi)
                 estado["aviso"] = msg
                 (st.success if ok else st.error)(msg)
                 st.toast(msg)
@@ -428,6 +441,7 @@ if estado["fase"] == "preparacao":
                     estado["itens"][(r_prev, c_prev)] = anterior
                     msg = f"↩️ Restaurado {ITENS_INFO[anterior]['nome']} em L{r_prev+1}, C{c_prev+1}."
                 estado["ultima_edicao"] = (r_prev, c_prev)
+                estado["casa_selecionada"] = (r_prev, c_prev)
                 estado["aviso"] = msg
                 st.toast(msg)
                 st.rerun()
@@ -569,8 +583,10 @@ else:
     for (r, c), tipo in estado["revelados"].items():
         itens_visiveis[f"{r},{c}"] = ITENS_INFO[tipo]["icone"]
 
-zonas_grid = {f"{r},{c}": COR_ZONA[obter_zona(c)] for r in range(LINHAS) for c in range(COLUNAS)} if (mostrar_zonas and papel == "necromante" and estado["fase"] == "preparacao") else {}
+mostrar_overlay_zonas = (mostrar_zonas and papel == "necromante" and estado["fase"] == "preparacao")
+zonas_grid = {f"{r},{c}": COR_ZONA[obter_zona(c)] for r in range(LINHAS) for c in range(COLUNAS)} if mostrar_overlay_zonas else {}
 ultima_key = f"{estado['ultima_edicao'][0]},{estado['ultima_edicao'][1]}" if estado.get("ultima_edicao") else None
+selecionada_key = f"{estado['casa_selecionada'][0]},{estado['casa_selecionada'][1]}" if (papel == "necromante" and estado["fase"] == "preparacao") else None
 
 payload = json.dumps({
     "cols": COLUNAS,
@@ -582,15 +598,38 @@ payload = json.dumps({
     "itens": itens_visiveis,
     "zonas": zonas_grid,
     "ultima": ultima_key,
+    "selecionada": selecionada_key,
     "cacador": f"{estado['pos_cacador'][0]},{estado['pos_cacador'][1]}" if estado["fase"] != "preparacao" else None,
     "cacadorSprite": cacador_b64,
     "interativo": (papel == "necromante" and estado["fase"] == "preparacao")
 })
 
+cabecalho_zonas = ""
+if mostrar_overlay_zonas:
+    cabecalho_zonas = f"""
+    <div style="display:grid; grid-template-columns:5fr 5fr 5fr 4fr; gap:4px; margin-bottom:6px; font-family:monospace; font-size:12px; font-weight:bold;">
+        <div style="background:rgba(255,224,102,0.22); color:#ffe066; border:1px solid #ffe066; border-radius:6px; padding:4px 8px; text-align:center;">
+            🟨 ZONA 1 (C1–5) • Lim {LIMITE_ZONA[1]}
+        </div>
+        <div style="background:rgba(255,255,255,0.14); color:#ffffff; border:1px solid #ffffff; border-radius:6px; padding:4px 8px; text-align:center;">
+            ⬜ ZONA 2 (C6–10) • Lim {LIMITE_ZONA[2]}
+        </div>
+        <div style="background:rgba(255,224,102,0.22); color:#ffe066; border:1px solid #ffe066; border-radius:6px; padding:4px 8px; text-align:center;">
+            🟨 ZONA 3 (C11–15) • Lim {LIMITE_ZONA[3]}
+        </div>
+        <div style="background:rgba(255,255,255,0.14); color:#ffffff; border:1px solid #ffffff; border-radius:6px; padding:4px 8px; text-align:center;">
+            ⬜ ZONA 4 (C16–19) • Lim {LIMITE_ZONA[4]}
+        </div>
+    </div>
+    """
+
 html_board = f"""
-<div style="position:relative; width:100%; max-width:1100px; margin:auto; border:2px solid #4a3b54; border-radius:10px; overflow:hidden;">
-    <img src="data:image/jpeg;base64,{mapa_b64}" style="width:100%; display:block;" />
-    <div id="grid-overlay" style="position:absolute; left:{X_INI_PCT*100}%; top:{Y_INI_PCT*100}%; width:{(X_FIM_PCT-X_INI_PCT)*100}%; height:{(Y_FIM_PCT-Y_INI_PCT)*100}%; display:grid; grid-template-columns:repeat({COLUNAS}, 1fr); grid-template-rows:repeat({LINHAS}, 1fr);">
+<div style="width:100%; max-width:1100px; margin:auto;">
+    {cabecalho_zonas}
+    <div style="position:relative; width:100%; border:2px solid #4a3b54; border-radius:10px; overflow:hidden;">
+        <img src="data:image/jpeg;base64,{mapa_b64}" style="width:100%; display:block;" />
+        <div id="grid-overlay" style="position:absolute; left:{X_INI_PCT*100}%; top:{Y_INI_PCT*100}%; width:{(X_FIM_PCT-X_INI_PCT)*100}%; height:{(Y_FIM_PCT-Y_INI_PCT)*100}%; display:grid; grid-template-columns:repeat({COLUNAS}, 1fr); grid-template-rows:repeat({LINHAS}, 1fr);">
+        </div>
     </div>
 </div>
 <script>
@@ -603,7 +642,7 @@ for (let r = 0; r < data.rows; r++) {{
     for (let c = 0; c < data.cols; c++) {{
         const key = r + "," + c;
         const cell = document.createElement("div");
-        cell.style.border = "1px solid rgba(201,181,138,0.18)";
+        cell.style.border = "1px solid rgba(255,255,255,0.22)";
         cell.style.display = "flex";
         cell.style.alignItems = "center";
         cell.style.justifyContent = "center";
@@ -612,28 +651,35 @@ for (let r = 0; r < data.rows; r++) {{
 
         if (data.zonas[key]) {{
             cell.style.background = data.zonas[key];
+            if (c === 4 || c === 9 || c === 14) {{
+                cell.style.borderRight = "2px dashed #ffe066";
+            }}
         }}
         if (pilares.has(key)) {{
-            cell.style.background = "rgba(180, 40, 40, 0.22)";
+            cell.style.background = "rgba(30, 30, 35, 0.45)";
         }} else if (key === data.largada) {{
             cell.innerText = "🚪";
-            cell.style.background = "rgba(46, 204, 113, 0.28)";
+            cell.style.background = "rgba(255, 224, 102, 0.35)";
         }} else if (key === data.saida) {{
             cell.innerText = "🏁";
-            cell.style.background = "rgba(241, 196, 15, 0.28)";
+            cell.style.background = "rgba(255, 255, 255, 0.35)";
         }} else if (protegidas.has(key) && data.interativo) {{
-            cell.style.background = "rgba(52, 152, 219, 0.20)";
+            cell.style.outline = "1px dotted #ffffff";
+            cell.style.outlineOffset = "-2px";
         }}
 
         if (data.itens[key]) {{
             cell.innerText = data.itens[key];
         }}
-        if (data.ultima === key && data.interativo) {{
-            cell.style.outline = "2px solid #f5d78e";
+        if (data.selecionada === key && data.interativo) {{
+            cell.style.outline = "2px solid #ffffff";
             cell.style.outlineOffset = "-2px";
         }}
+        if (data.ultima === key && data.interativo) {{
+            cell.style.boxShadow = "inset 0 0 0 2px #ffe066";
+        }}
         if (data.cacador === key) {{
-            cell.style.background = "rgba(231, 76, 60, 0.35)";
+            cell.style.background = "rgba(255, 224, 102, 0.35)";
             cell.style.borderRadius = "6px";
             if (data.cacadorSprite) {{
                 const img = document.createElement("img");
@@ -658,16 +704,15 @@ for (let r = 0; r < data.rows; r++) {{
                     const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
                     setter.call(inputs[0], String(r + 1));
                     inputs[0].dispatchEvent(new Event("input", {{ bubbles: true }}));
+                    setter.call(inputs[0], String(r + 1));
+                    inputs[0].dispatchEvent(new Event("change", {{ bubbles: true }}));
                     setter.call(inputs[1], String(c + 1));
                     inputs[1].dispatchEvent(new Event("input", {{ bubbles: true }}));
+                    setter.call(inputs[1], String(c + 1));
+                    inputs[1].dispatchEvent(new Event("change", {{ bubbles: true }}));
                 }}
-                const btns = window.parent.document.querySelectorAll("button");
-                for (const b of btns) {{
-                    if (b.textContent && b.textContent.includes("Aplicar")) {{
-                        b.click();
-                        break;
-                    }}
-                }}
+                cell.style.outline = "2px solid #ffe066";
+                cell.style.outlineOffset = "-2px";
             }};
         }}
         grid.appendChild(cell);
@@ -676,7 +721,7 @@ for (let r = 0; r < data.rows; r++) {{
 </script>
 """
 
-components.html(html_board, height=620)
+components.html(html_board, height=665)
 
 with st.expander("📜 Registro da Noite", expanded=False):
     for linha in estado["log"]:
