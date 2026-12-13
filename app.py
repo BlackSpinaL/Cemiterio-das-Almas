@@ -37,7 +37,7 @@ PROTEGIDAS = {
     (5, 18), (5, 17), (4, 18), (6, 18)
 }
 
-LIMITE_ZONA = {1: 3, 2: 5, 3: 7, 4: 9}
+LIMITE_ZONA = {1: 5, 2: 7, 3: 9, 4: 11}
 
 COR_ZONA = {
     1: "rgba(255, 224, 102, 0.24)",
@@ -47,7 +47,7 @@ COR_ZONA = {
 }
 
 ITENS_INFO = {
-    "zumbi":   {"nome": "Zumbi",   "icone": "🧟", "qtd": 24, "desc": "Tira 1 vida do Caçador ao ser encontrado."},
+    "zumbi":   {"nome": "Zumbi",   "icone": "🧟", "qtd": 32, "desc": "Tira 1 vida do Caçador ao ser encontrado."},
     "amuleto": {"nome": "Amuleto", "icone": "🧿", "qtd": 2,  "desc": "5 passos imunes a zumbis (revela os atravessados)."},
     "botas":   {"nome": "Botas",   "icone": "🥾", "qtd": 2,  "desc": "4 movimentos extras sem custo."},
     "elixir":  {"nome": "Elixir",  "icone": "🧪", "qtd": 2,  "desc": "Recupera 1 vida (máximo 5)."},
@@ -474,7 +474,7 @@ with st.sidebar:
 **Objetivo:** o Caçador sai do portão oeste (`L6, C1`) e tenta chegar ao portão leste (`L6, C19`) com **5 vidas**.
 
 **Preparação (Necromante):**
-* **24 Zumbis** divididos nas 4 zonas: **Z1** (3), **Z2** (5), **Z3** (7), **Z4** (9).
+* **32 Zumbis** divididos nas 4 zonas: **Z1** (5), **Z2** (7), **Z3** (9), **Z4** (11).
 * **9 Relíquias:** 2 Amuletos, 2 Botas, 2 Elixires, 2 Cruzes, 1 Espelho.
 * Portões e casas vizinhas ficam protegidos contra zumbis.
 * Sempre devem existir **2 rotas seguras** até a saída.
@@ -570,7 +570,8 @@ if estado["fase"] == "preparacao":
                 st.rerun()
         with b3:
             if st.button("🎲 Auto", use_container_width=True):
-                for _ in range(300):
+                gerado = False
+                for _ in range(800):
                     z_set = set()
                     valido = True
                     for z_id, qtd_z in LIMITE_ZONA.items():
@@ -605,9 +606,13 @@ if estado["fase"] == "preparacao":
                                 idx += 1
                         estado["itens"] = temp
                         estado["historico_edicoes"] = []
-                        estado["aviso"] = "🎲 Mapa gerado com 24 zumbis, 9 relíquias e 2 rotas seguras!"
+                        estado["aviso"] = "🎲 Mapa gerado com 32 zumbis, 9 relíquias e 2 rotas seguras!"
+                        gerado = True
                         st.toast(estado["aviso"])
                         st.rerun()
+                if not gerado:
+                    estado["aviso"] = "⚠️ Não foi possível gerar 32 zumbis com 2 rotas seguras em 800 tentativas. Tente de novo."
+                    st.toast(estado["aviso"])
         with b4:
             completo = all(contagem[k] == ITENS_INFO[k]["qtd"] for k in ITENS_INFO) and rotas_ok
             if st.button("⚔️ Iniciar", type="primary", disabled=not completo, use_container_width=True):
