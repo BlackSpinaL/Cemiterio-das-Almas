@@ -47,13 +47,6 @@ COR_ZONA = {
     4: "rgba(255, 255, 255, 0.18)",  # Branco
 }
 
-BORDA_ZONA = {
-    1: "#ffe066",
-    2: "#ffffff",
-    3: "#ffe066",
-    4: "#ffffff",
-}
-
 ITENS_INFO = {
     "zumbi":   {"nome": "Zumbi",   "icone": "🧟", "qtd": 24, "desc": "Tira 1 vida do Caçador ao ser encontrado."},
     "amuleto": {"nome": "Amuleto", "icone": "🧿", "qtd": 2,  "desc": "5 passos imunes a zumbis (revela os atravessados)."},
@@ -415,12 +408,12 @@ if estado["fase"] == "preparacao":
         zc5.metric("🛣️ Rotas", "✅ 2+" if rotas_ok else "⚠️ <2")
 
         r_padrao, c_padrao = estado["casa_selecionada"]
-        col_r, col_c, col_ap, col_desf, col_limp, col_auto, col_ini = st.columns([0.9, 0.9, 1.3, 1.1, 1.1, 1.2, 1.3])
-        with col_r:
+        l1, l2, l3 = st.columns([1, 1, 1.4])
+        with l1:
             linha_sel = st.number_input("Linha", min_value=1, max_value=LINHAS, value=r_padrao + 1, step=1, key="linha_necromante")
-        with col_c:
+        with l2:
             col_sel = st.number_input("Coluna", min_value=1, max_value=COLUNAS, value=c_padrao + 1, step=1, key="coluna_necromante")
-        with col_ap:
+        with l3:
             st.write("")
             if st.button("📌 Aplicar", use_container_width=True):
                 r_idx, c_idx = int(linha_sel) - 1, int(col_sel) - 1
@@ -430,8 +423,9 @@ if estado["fase"] == "preparacao":
                 (st.success if ok else st.error)(msg)
                 st.toast(msg)
                 st.rerun()
-        with col_desf:
-            st.write("")
+
+        b1, b2, b3, b4 = st.columns(4)
+        with b1:
             if st.button("↩️ Desfazer", disabled=not estado["historico_edicoes"], use_container_width=True):
                 r_prev, c_prev, anterior = estado["historico_edicoes"].pop()
                 if anterior is None:
@@ -445,8 +439,7 @@ if estado["fase"] == "preparacao":
                 estado["aviso"] = msg
                 st.toast(msg)
                 st.rerun()
-        with col_limp:
-            st.write("")
+        with b2:
             if st.button("🧹 Limpar", use_container_width=True):
                 estado["itens"] = {}
                 estado["historico_edicoes"] = []
@@ -454,8 +447,7 @@ if estado["fase"] == "preparacao":
                 estado["aviso"] = "🧹 Mapa limpo! As 4 zonas estão prontas para montagem."
                 st.toast(estado["aviso"])
                 st.rerun()
-        with col_auto:
-            st.write("")
+        with b3:
             if st.button("🎲 Auto", use_container_width=True):
                 for _ in range(300):
                     z_set = set()
@@ -495,8 +487,7 @@ if estado["fase"] == "preparacao":
                         estado["aviso"] = "🎲 Mapa gerado com 24 zumbis, 9 relíquias e 2 rotas seguras!"
                         st.toast(estado["aviso"])
                         st.rerun()
-        with col_ini:
-            st.write("")
+        with b4:
             completo = all(contagem[k] == ITENS_INFO[k]["qtd"] for k in ITENS_INFO) and rotas_ok
             if st.button("⚔️ Iniciar", type="primary", disabled=not completo, use_container_width=True):
                 estado["fase"] = "exploracao"
@@ -583,10 +574,11 @@ else:
     for (r, c), tipo in estado["revelados"].items():
         itens_visiveis[f"{r},{c}"] = ITENS_INFO[tipo]["icone"]
 
-mostrar_overlay_zonas = (mostrar_zonas and papel == "necromante" and estado["fase"] == "preparacao")
+modo_coords = (papel == "necromante" and estado["fase"] == "preparacao")
+mostrar_overlay_zonas = (mostrar_zonas and modo_coords)
 zonas_grid = {f"{r},{c}": COR_ZONA[obter_zona(c)] for r in range(LINHAS) for c in range(COLUNAS)} if mostrar_overlay_zonas else {}
 ultima_key = f"{estado['ultima_edicao'][0]},{estado['ultima_edicao'][1]}" if estado.get("ultima_edicao") else None
-selecionada_key = f"{estado['casa_selecionada'][0]},{estado['casa_selecionada'][1]}" if (papel == "necromante" and estado["fase"] == "preparacao") else None
+selecionada_key = f"{estado['casa_selecionada'][0]},{estado['casa_selecionada'][1]}" if modo_coords else None
 
 payload = json.dumps({
     "cols": COLUNAS,
@@ -601,24 +593,55 @@ payload = json.dumps({
     "selecionada": selecionada_key,
     "cacador": f"{estado['pos_cacador'][0]},{estado['pos_cacador'][1]}" if estado["fase"] != "preparacao" else None,
     "cacadorSprite": cacador_b64,
-    "interativo": (papel == "necromante" and estado["fase"] == "preparacao")
+    "interativo": modo_coords
 })
 
 cabecalho_zonas = ""
 if mostrar_overlay_zonas:
     cabecalho_zonas = f"""
-    <div style="display:grid; grid-template-columns:5fr 5fr 5fr 4fr; gap:4px; margin-bottom:6px; font-family:monospace; font-size:12px; font-weight:bold;">
-        <div style="background:rgba(255,224,102,0.22); color:#ffe066; border:1px solid #ffe066; border-radius:6px; padding:4px 8px; text-align:center;">
-            🟨 ZONA 1 (C1–5) • Lim {LIMITE_ZONA[1]}
+    <div style="display:grid; grid-template-columns:5fr 5fr 5fr 4fr; gap:4px; margin-bottom:6px; font-family:monospace; font-size:clamp(9px, 1.2vw, 12px); font-weight:bold;">
+        <div style="background:rgba(255,224,102,0.22); color:#ffe066; border:1px solid #ffe066; border-radius:6px; padding:3px 4px; text-align:center; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+            🟨 Z1 (C1–5) • {LIMITE_ZONA[1]}
         </div>
-        <div style="background:rgba(255,255,255,0.14); color:#ffffff; border:1px solid #ffffff; border-radius:6px; padding:4px 8px; text-align:center;">
-            ⬜ ZONA 2 (C6–10) • Lim {LIMITE_ZONA[2]}
+        <div style="background:rgba(255,255,255,0.14); color:#ffffff; border:1px solid #ffffff; border-radius:6px; padding:3px 4px; text-align:center; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+            ⬜ Z2 (C6–10) • {LIMITE_ZONA[2]}
         </div>
-        <div style="background:rgba(255,224,102,0.22); color:#ffe066; border:1px solid #ffe066; border-radius:6px; padding:4px 8px; text-align:center;">
-            🟨 ZONA 3 (C11–15) • Lim {LIMITE_ZONA[3]}
+        <div style="background:rgba(255,224,102,0.22); color:#ffe066; border:1px solid #ffe066; border-radius:6px; padding:3px 4px; text-align:center; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+            🟨 Z3 (C11–15) • {LIMITE_ZONA[3]}
         </div>
-        <div style="background:rgba(255,255,255,0.14); color:#ffffff; border:1px solid #ffffff; border-radius:6px; padding:4px 8px; text-align:center;">
-            ⬜ ZONA 4 (C16–19) • Lim {LIMITE_ZONA[4]}
+        <div style="background:rgba(255,255,255,0.14); color:#ffffff; border:1px solid #ffffff; border-radius:6px; padding:3px 4px; text-align:center; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+            ⬜ Z4 (C16–19) • {LIMITE_ZONA[4]}
+        </div>
+    </div>
+    """
+
+regua_topo_html = ""
+regua_esq_html = ""
+offset_esq_css = "0px"
+if modo_coords:
+    offset_esq_css = "24px"
+    cols_labels = "".join(
+        f"<div style='display:flex;align-items:center;justify-content:center;color:#ffe066;font-family:monospace;font-size:clamp(8px,1vw,11px);font-weight:bold;'>{c}</div>"
+        for c in range(1, COLUNAS + 1)
+    )
+    rows_labels = "".join(
+        f"<div style='display:flex;align-items:center;justify-content:center;color:#ffe066;font-family:monospace;font-size:clamp(8px,1vw,11px);font-weight:bold;'>{r}</div>"
+        for r in range(1, LINHAS + 1)
+    )
+    regua_topo_html = f"""
+    <div style="display:grid; grid-template-columns:{offset_esq_css} 1fr; margin-bottom:2px;">
+        <div></div>
+        <div style="position:relative; height:18px;">
+            <div style="position:absolute; left:{X_INI_PCT*100}%; width:{(X_FIM_PCT-X_INI_PCT)*100}%; height:100%; display:grid; grid-template-columns:repeat({COLUNAS}, 1fr);">
+                {cols_labels}
+            </div>
+        </div>
+    </div>
+    """
+    regua_esq_html = f"""
+    <div style="position:relative; width:{offset_esq_css}; flex-shrink:0;">
+        <div style="position:absolute; top:{Y_INI_PCT*100}%; height:{(Y_FIM_PCT-Y_INI_PCT)*100}%; width:100%; display:grid; grid-template-rows:repeat({LINHAS}, 1fr);">
+            {rows_labels}
         </div>
     </div>
     """
@@ -626,9 +649,13 @@ if mostrar_overlay_zonas:
 html_board = f"""
 <div style="width:100%; max-width:1100px; margin:auto;">
     {cabecalho_zonas}
-    <div style="position:relative; width:100%; border:2px solid #4a3b54; border-radius:10px; overflow:hidden;">
-        <img src="data:image/jpeg;base64,{mapa_b64}" style="width:100%; display:block;" />
-        <div id="grid-overlay" style="position:absolute; left:{X_INI_PCT*100}%; top:{Y_INI_PCT*100}%; width:{(X_FIM_PCT-X_INI_PCT)*100}%; height:{(Y_FIM_PCT-Y_INI_PCT)*100}%; display:grid; grid-template-columns:repeat({COLUNAS}, 1fr); grid-template-rows:repeat({LINHAS}, 1fr);">
+    {regua_topo_html}
+    <div style="display:flex; align-items:stretch;">
+        {regua_esq_html}
+        <div style="position:relative; flex:1; border:2px solid #4a3b54; border-radius:10px; overflow:hidden;">
+            <img src="data:image/jpeg;base64,{mapa_b64}" style="width:100%; display:block;" />
+            <div id="grid-overlay" style="position:absolute; left:{X_INI_PCT*100}%; top:{Y_INI_PCT*100}%; width:{(X_FIM_PCT-X_INI_PCT)*100}%; height:{(Y_FIM_PCT-Y_INI_PCT)*100}%; display:grid; grid-template-columns:repeat({COLUNAS}, 1fr); grid-template-rows:repeat({LINHAS}, 1fr);">
+            </div>
         </div>
     </div>
 </div>
@@ -670,6 +697,8 @@ for (let r = 0; r < data.rows; r++) {{
 
         if (data.itens[key]) {{
             cell.innerText = data.itens[key];
+            cell.style.background = "rgba(10, 10, 14, 0.72)";
+            cell.style.borderRadius = "4px";
         }}
         if (data.selecionada === key && data.interativo) {{
             cell.style.outline = "2px solid #ffffff";
@@ -721,7 +750,7 @@ for (let r = 0; r < data.rows; r++) {{
 </script>
 """
 
-components.html(html_board, height=665)
+components.html(html_board, height=690 if modo_coords else 665)
 
 with st.expander("📜 Registro da Noite", expanded=False):
     for linha in estado["log"]:
