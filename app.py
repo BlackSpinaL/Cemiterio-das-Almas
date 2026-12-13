@@ -39,12 +39,19 @@ PROTEGIDAS = {
 
 LIMITE_ZONA = {1: 3, 2: 5, 3: 7, 4: 9}
 
+COR_ZONA = {
+    1: "rgba(59, 155, 112, 0.14)",
+    2: "rgba(87, 147, 197, 0.14)",
+    3: "rgba(212, 154, 66, 0.15)",
+    4: "rgba(198, 106, 98, 0.16)",
+}
+
 ITENS_INFO = {
-    "zumbi":   {"nome": "Zumbi",   "icone": "🧟", "qtd": 24, "desc": "Retira 1 vida do Caçador ao ser encontrado."},
-    "amuleto": {"nome": "Amuleto", "icone": "🧿", "qtd": 2,  "desc": "Imunidade a zumbis por 5 movimentos."},
-    "botas":   {"nome": "Botas",   "icone": "🥾", "qtd": 2,  "desc": "Concede 4 movimentos extras."},
+    "zumbi":   {"nome": "Zumbi",   "icone": "🧟", "qtd": 24, "desc": "Tira 1 vida do Caçador ao ser encontrado."},
+    "amuleto": {"nome": "Amuleto", "icone": "🧿", "qtd": 2,  "desc": "5 passos imunes a zumbis (revela os atravessados)."},
+    "botas":   {"nome": "Botas",   "icone": "🥾", "qtd": 2,  "desc": "4 movimentos extras sem custo."},
     "elixir":  {"nome": "Elixir",  "icone": "🧪", "qtd": 2,  "desc": "Recupera 1 vida (máximo 5)."},
-    "cruz":    {"nome": "Cruz",    "icone": "✝️", "qtd": 2,  "desc": "Bloqueia 1 ataque de zumbi."},
+    "cruz":    {"nome": "Cruz",    "icone": "✝️", "qtd": 2,  "desc": "Bloqueia 1 ataque de zumbi automaticamente."},
     "espelho": {"nome": "Espelho", "icone": "🪞", "qtd": 1,  "desc": "Salta até 5 casas em linha reta (respeitando pilares)."},
 }
 
@@ -84,7 +91,7 @@ def validar_duas_rotas(zumbis_set):
     rota_2 = encontrar_caminho_bfs(PILARES | zumbis_set | intermediarias)
     if not rota_2:
         return False, "Deixa menos de 2 rotas seguras independentes até a saída!"
-    return True, "OK"
+    return True, "2 rotas seguras OK"
 
 # =====================================
 # ASSETS E SALAS EM MEMÓRIA
@@ -100,16 +107,29 @@ def carregar_mapa_b64():
     return base64.b64encode(buf.getvalue()).decode()
 
 @st.cache_resource
+def carregar_cacador_b64():
+    for nome in ("cacador.png", "cacador.jpg", "cacador.webp"):
+        arquivo = Path(nome)
+        if arquivo.exists():
+            img = Image.open(arquivo).convert("RGBA")
+            buf = BytesIO()
+            img.save(buf, format="PNG")
+            return base64.b64encode(buf.getvalue()).decode()
+    return None
+
+@st.cache_resource
 def obter_salas():
     return {}
 
 salas = obter_salas()
 
-def nova_sala():
+def nova_sala(placar=None):
     return {
         "fase": "preparacao",      # preparacao -> exploracao -> fim
         "resultado": None,         # "vitoria" | "derrota" | None
         "itens": {},               # {(r, c): tipo}
+        "historico_edicoes": [],   # [(r, c, tipo_anterior_ou_None)]
+        "ultima_edicao": None,     # (r, c)
         "revelados": {},           # {(r, c): tipo}
         "vidas": 5,
         "movimentos": 0,
@@ -118,13 +138,14 @@ def nova_sala():
         "pos_cacador": LARGADA,
         "ultima_dir": (0, 1),
         "inventario": {"amuleto": 0, "botas": 0, "elixir": 0, "cruz": 0, "espelho": 0},
+        "placar": placar or {"necromante": 0, "cacador": 0},
         "log": ["🕯️ Sala criada. O Necromante deve preparar o cemitério."],
-        "aviso": "Necromante: selecione um elemento, escolha a casa (ou toque no mapa) e clique em Aplicar."
+        "aviso": "Necromante: veja as 4 zonas no mapa, escolha um item e aplique nas casas livres."
     }
 
 def registrar_log(estado, msg):
     estado["log"].insert(0, msg)
-    estado["log"] = estado["log"][:12]
+    estado["log"] = estado["log"][:14]
 
 def calcular_pontuacao(estado):
     vidas_perdidas = max(0, 5 - estado["vidas"])
@@ -154,7 +175,8 @@ def resolver_casa(estado, r, c, contar_movimento=True):
                 estado["vidas"] = 0
                 estado["fase"] = "fim"
                 estado["resultado"] = "derrota"
-                registrar_log(estado, "💀 O Caçador dos Mortos caiu no cemitério.")
+                estado["placar"]["necromante"] += 1
+                registrar_log(estado, "💀 O Caçador caiu. Ponto para o Necromante!")
                 return
     elif tipo in estado["inventario"]:
         if (r, c) not in estado["revelados"]:
@@ -165,7 +187,8 @@ def resolver_casa(estado, r, c, contar_movimento=True):
     if (r, c) == SAIDA and estado["fase"] == "exploracao":
         estado["fase"] = "fim"
         estado["resultado"] = "vitoria"
-        registrar_log(estado, f"🏁 Vitória! Escapou em {estado['movimentos']} movimentos com {estado['vidas']} vidas.")
+        estado["placar"]["cacador"] += 1
+        registrar_log(estado, f"🏁 Vitória em {estado['movimentos']} movimentos! Ponto para o Caçador.")
 
 def mover_cacador(estado, dr, dc):
     if estado["fase"] != "exploracao":
@@ -186,7 +209,7 @@ def mover_cacador(estado, dr, dc):
         estado["aviso"] = f"🥾 Movimento extra usado! Restam {estado['passos_extra']}."
     else:
         resolver_casa(estado, nr, nc, contar_movimento=True)
-        estado["aviso"] = f"🗡️ Posição atual: ({nr+1}, {nc+1}) | Vidas: {estado['vidas']}."
+        estado["aviso"] = f"🏹 Posição atual: ({nr+1}, {nc+1}) | Vidas: {estado['vidas']}."
 
 def usar_reliquia(estado, tipo):
     if estado["fase"] != "exploracao" or estado["inventario"].get(tipo, 0) <= 0:
@@ -225,38 +248,42 @@ def usar_reliquia(estado, tipo):
         resolver_casa(estado, destino[0], destino[1], contar_movimento=False)
 
 def aplicar_edicao_mapa(estado, r, c, pincel, contagem, zonas_zumbi):
+    zona_casa = obter_zona(c)
     if not (0 <= r < LINHAS and 0 <= c < COLUNAS):
         return False, "❌ Casa fora do tabuleiro."
     if (r, c) in PILARES:
-        return False, "❌ Aqui há uma lápide indestrutível!"
+        return False, f"🪦 Não pode inserir aqui: L{r+1}, C{c+1} é uma lápide indestrutível."
 
     if pincel == "apagar":
         if (r, c) in estado["itens"]:
-            removido = estado["itens"].pop((r, c))
-            return True, f"🧹 {ITENS_INFO[removido]['nome']} removido de ({r+1}, {c+1})."
-        return False, f"ℹ️ A casa ({r+1}, {c+1}) já está vazia."
+            anterior = estado["itens"].pop((r, c))
+            estado["historico_edicoes"].append((r, c, anterior))
+            estado["ultima_edicao"] = (r, c)
+            return True, f"🧹 {ITENS_INFO[anterior]['nome']} removido de L{r+1}, C{c+1}."
+        return False, f"ℹ️ L{r+1}, C{c+1} já está vazia."
 
     if (r, c) in estado["itens"]:
         atual = ITENS_INFO[estado["itens"][(r, c)]]["nome"]
-        return False, f"❌ Já existe {atual} em ({r+1}, {c+1}). Use 'Remover' antes."
+        return False, f"🚫 Não pode inserir: já existe {atual} em L{r+1}, C{c+1} (Zona {zona_casa})."
 
     if pincel == "zumbi" and (r, c) in PROTEGIDAS:
-        return False, "🛡️ Área protegida ao redor da Largada ou Saída!"
+        return False, f"🛡️ Não pode inserir zumbi em L{r+1}, C{c+1}: área protegida do portão."
 
     if contagem[pincel] >= ITENS_INFO[pincel]["qtd"]:
-        return False, f"⚠️ Limite atingido para {ITENS_INFO[pincel]['nome']} ({ITENS_INFO[pincel]['qtd']})."
+        return False, f"⚠️ Limite total atingido para {ITENS_INFO[pincel]['nome']} ({ITENS_INFO[pincel]['qtd']})."
 
     if pincel == "zumbi":
-        z = obter_zona(c)
-        if zonas_zumbi[z] >= LIMITE_ZONA[z]:
-            return False, f"⚠️ A Zona {z} já atingiu o máximo de {LIMITE_ZONA[z]} zumbis!"
+        if zonas_zumbi[zona_casa] >= LIMITE_ZONA[zona_casa]:
+            return False, f"🚫 Limite da Zona {zona_casa} atingido ({LIMITE_ZONA[zona_casa]}/{LIMITE_ZONA[zona_casa]} zumbis)! Escolha outra área."
         novos = {p for p, t in estado["itens"].items() if t == "zumbi"} | {(r, c)}
         ok, msg = validar_duas_rotas(novos)
         if not ok:
-            return False, f"🚫 Inválido: {msg}"
+            return False, f"🚫 Inválido em L{r+1}, C{c+1}: {msg}"
 
     estado["itens"][(r, c)] = pincel
-    return True, f"✅ {ITENS_INFO[pincel]['nome']} inserido em ({r+1}, {c+1})."
+    estado["historico_edicoes"].append((r, c, None))
+    estado["ultima_edicao"] = (r, c)
+    return True, f"✅ {ITENS_INFO[pincel]['nome']} inserido em L{r+1}, C{c+1} (Zona {zona_casa})."
 
 # =====================================
 # ESTILO GÓTICO
@@ -277,27 +304,67 @@ if not mapa_b64:
     st.error("⚠️ Arquivo 'cemiterio.jpg' não encontrado na raiz do repositório.")
     st.stop()
 
+cacador_b64 = carregar_cacador_b64()
+
+# =====================================
+# BARRA LATERAL (MENU + INSTRUÇÕES)
+# =====================================
 with st.sidebar:
     st.header("🕯️ Sala Multiplayer")
     codigo_sala = st.text_input("Código da Sala:", value="ALMAS01").strip().upper()
     papel = st.radio(
         "Seu Papel:",
         ("necromante", "cacador"),
-        format_func=lambda x: "🧙‍♂️ Necromante (Monta o Mapa)" if x == "necromante" else "🗡️ Caçador dos Mortos (Explora)"
+        format_func=lambda x: "🧙‍♂️ Necromante (Monta o Mapa)" if x == "necromante" else "🏹 Caçador dos Mortos (Explora)"
     )
     if (
         codigo_sala not in salas
         or "log" not in salas[codigo_sala]
         or not isinstance(salas[codigo_sala].get("revelados"), dict)
+        or "historico_edicoes" not in salas[codigo_sala]
+        or "placar" not in salas[codigo_sala]
     ):
         salas[codigo_sala] = nova_sala()
     estado = salas[codigo_sala]
 
+    p1, p2 = st.columns(2)
+    p1.metric("🧙‍♂️ Necro", estado["placar"]["necromante"])
+    p2.metric("🏹 Caçador", estado["placar"]["cacador"])
+
     auto_sync = st.checkbox("🔁 Sincronizar sala (3s)", value=False)
+    mostrar_zonas = st.checkbox("🗺️ Mostrar zonas no mapa", value=True)
+
+    c_rst, c_rev = st.columns(2)
+    with c_rst:
+        if st.button("🔄 Resetar", use_container_width=True):
+            salas[codigo_sala] = nova_sala(placar=estado["placar"].copy())
+            st.rerun()
+    with c_rev:
+        if st.button("♻️ Revanche", use_container_width=True):
+            salas[codigo_sala] = nova_sala(placar=estado["placar"].copy())
+            st.rerun()
+
     st.divider()
-    if st.button("🔄 Resetar Sala", use_container_width=True):
-        salas[codigo_sala] = nova_sala()
-        st.rerun()
+    st.subheader("📜 Instruções do Jogo")
+    st.markdown("""
+**Objetivo:** o Caçador sai do portão oeste (`L6, C1`) e tenta chegar ao portão leste (`L6, C19`) com **5 vidas**.
+
+**Preparação (Necromante):**
+* **24 Zumbis** divididos nas 4 zonas: **Z1** (3), **Z2** (5), **Z3** (7), **Z4** (9).
+* **9 Relíquias:** 2 Amuletos, 2 Botas, 2 Elixires, 2 Cruzes, 1 Espelho.
+* Portões e casas vizinhas ficam protegidos contra zumbis.
+* Sempre devem existir **2 rotas seguras** até a saída.
+
+**Exploração (Caçador):**
+* Zumbi revela-se e tira **1 vida** (salvo proteção).
+* **🧿 Amuleto:** 5 passos imunes a zumbis.
+* **🥾 Botas:** +4 movimentos sem custo.
+* **🧪 Elixir:** +1 vida (até 5).
+* **✝️ Cruz:** bloqueia 1 zumbi automaticamente.
+* **🪞 Espelho:** salto de até 5 casas em linha reta.
+
+**Pontuação:** `max(0, 100 - movimentos - 10 * vidas_perdidas)`.
+""")
 
 contagem = {k: 0 for k in ITENS_INFO}
 zonas_zumbi = {1: 0, 2: 0, 3: 0, 4: 0}
@@ -305,6 +372,9 @@ for (_, c), tipo in estado["itens"].items():
     contagem[tipo] += 1
     if tipo == "zumbi":
         zonas_zumbi[obter_zona(c)] += 1
+
+zumbis_atuais = {pos for pos, t in estado["itens"].items() if t == "zumbi"}
+rotas_ok, status_rotas = validar_duas_rotas(zumbis_atuais)
 
 # =====================================
 # FASE 1: PREPARAÇÃO (NECROMANTE)
@@ -327,34 +397,52 @@ if estado["fase"] == "preparacao":
         if pincel != "apagar":
             st.caption(f"ℹ️ **{ITENS_INFO[pincel]['nome']}**: {ITENS_INFO[pincel]['desc']}")
 
-        zc1, zc2, zc3, zc4 = st.columns(4)
-        zc1.metric("Zona 1 (Início)", f"{zonas_zumbi[1]}/{LIMITE_ZONA[1]} 🧟")
-        zc2.metric("Zona 2 (Oeste)", f"{zonas_zumbi[2]}/{LIMITE_ZONA[2]} 🧟")
-        zc3.metric("Zona 3 (Leste)", f"{zonas_zumbi[3]}/{LIMITE_ZONA[3]} 🧟")
-        zc4.metric("Zona 4 (Saída)", f"{zonas_zumbi[4]}/{LIMITE_ZONA[4]} 🧟")
+        zc1, zc2, zc3, zc4, zc5 = st.columns(5)
+        zc1.metric("🟢 Zona 1 (C1–5)", f"{zonas_zumbi[1]}/{LIMITE_ZONA[1]} 🧟")
+        zc2.metric("🔵 Zona 2 (C6–10)", f"{zonas_zumbi[2]}/{LIMITE_ZONA[2]} 🧟")
+        zc3.metric("🟡 Zona 3 (C11–15)", f"{zonas_zumbi[3]}/{LIMITE_ZONA[3]} 🧟")
+        zc4.metric("🔴 Zona 4 (C16–19)", f"{zonas_zumbi[4]}/{LIMITE_ZONA[4]} 🧟")
+        zc5.metric("🛣️ Rotas", "✅ 2+" if rotas_ok else "⚠️ <2")
 
-        col_r, col_c, col_ap, col_limp, col_auto, col_ini = st.columns([1, 1, 1.5, 1.2, 1.3, 1.4])
+        col_r, col_c, col_ap, col_desf, col_limp, col_auto, col_ini = st.columns([0.9, 0.9, 1.3, 1.1, 1.1, 1.2, 1.3])
         with col_r:
-            linha_sel = st.number_input("Linha (1-11)", min_value=1, max_value=LINHAS, value=6, step=1)
+            linha_sel = st.number_input("Linha", min_value=1, max_value=LINHAS, value=6, step=1)
         with col_c:
-            col_sel = st.number_input("Coluna (1-19)", min_value=1, max_value=COLUNAS, value=3, step=1)
+            col_sel = st.number_input("Coluna", min_value=1, max_value=COLUNAS, value=3, step=1)
         with col_ap:
             st.write("")
-            if st.button("📌 Aplicar Casa", use_container_width=True):
+            if st.button("📌 Aplicar", use_container_width=True):
                 ok, msg = aplicar_edicao_mapa(estado, int(linha_sel) - 1, int(col_sel) - 1, pincel, contagem, zonas_zumbi)
+                estado["aviso"] = msg
+                (st.success if ok else st.error)(msg)
+                st.toast(msg)
+                st.rerun()
+        with col_desf:
+            st.write("")
+            if st.button("↩️ Desfazer", disabled=not estado["historico_edicoes"], use_container_width=True):
+                r_prev, c_prev, anterior = estado["historico_edicoes"].pop()
+                if anterior is None:
+                    estado["itens"].pop((r_prev, c_prev), None)
+                    msg = f"↩️ Desfeita inserção em L{r_prev+1}, C{c_prev+1}."
+                else:
+                    estado["itens"][(r_prev, c_prev)] = anterior
+                    msg = f"↩️ Restaurado {ITENS_INFO[anterior]['nome']} em L{r_prev+1}, C{c_prev+1}."
+                estado["ultima_edicao"] = (r_prev, c_prev)
                 estado["aviso"] = msg
                 st.toast(msg)
                 st.rerun()
         with col_limp:
             st.write("")
-            if st.button("🧹 Limpar Mapa", use_container_width=True):
+            if st.button("🧹 Limpar", use_container_width=True):
                 estado["itens"] = {}
-                estado["aviso"] = "🧹 Mapa limpo! Agora você pode posicionar os 24 zumbis e 9 relíquias."
+                estado["historico_edicoes"] = []
+                estado["ultima_edicao"] = None
+                estado["aviso"] = "🧹 Mapa limpo! As 4 zonas estão prontas para montagem."
                 st.toast(estado["aviso"])
                 st.rerun()
         with col_auto:
             st.write("")
-            if st.button("🎲 Preencher Auto", use_container_width=True):
+            if st.button("🎲 Auto", use_container_width=True):
                 for _ in range(300):
                     z_set = set()
                     valido = True
@@ -389,17 +477,21 @@ if estado["fase"] == "preparacao":
                                 temp[livres[idx]] = tipo
                                 idx += 1
                         estado["itens"] = temp
+                        estado["historico_edicoes"] = []
                         estado["aviso"] = "🎲 Mapa gerado com 24 zumbis, 9 relíquias e 2 rotas seguras!"
                         st.toast(estado["aviso"])
                         st.rerun()
         with col_ini:
             st.write("")
-            completo = all(contagem[k] == ITENS_INFO[k]["qtd"] for k in ITENS_INFO)
-            if st.button("⚔️ Iniciar Partida", type="primary", disabled=not completo, use_container_width=True):
+            completo = all(contagem[k] == ITENS_INFO[k]["qtd"] for k in ITENS_INFO) and rotas_ok
+            if st.button("⚔️ Iniciar", type="primary", disabled=not completo, use_container_width=True):
                 estado["fase"] = "exploracao"
                 estado["pos_cacador"] = LARGADA
                 estado["vidas"] = 5
                 estado["movimentos"] = 0
+                estado["passos_extra"] = 0
+                estado["imunidade_passos"] = 0
+                estado["inventario"] = {"amuleto": 0, "botas": 0, "elixir": 0, "cruz": 0, "espelho": 0}
                 estado["revelados"] = {}
                 registrar_log(estado, "⚔️ Partida iniciada! O Caçador entrou pelo portão oeste.")
                 st.rerun()
@@ -477,6 +569,9 @@ else:
     for (r, c), tipo in estado["revelados"].items():
         itens_visiveis[f"{r},{c}"] = ITENS_INFO[tipo]["icone"]
 
+zonas_grid = {f"{r},{c}": COR_ZONA[obter_zona(c)] for r in range(LINHAS) for c in range(COLUNAS)} if (mostrar_zonas and papel == "necromante" and estado["fase"] == "preparacao") else {}
+ultima_key = f"{estado['ultima_edicao'][0]},{estado['ultima_edicao'][1]}" if estado.get("ultima_edicao") else None
+
 payload = json.dumps({
     "cols": COLUNAS,
     "rows": LINHAS,
@@ -485,7 +580,10 @@ payload = json.dumps({
     "largada": f"{LARGADA[0]},{LARGADA[1]}",
     "saida": f"{SAIDA[0]},{SAIDA[1]}",
     "itens": itens_visiveis,
+    "zonas": zonas_grid,
+    "ultima": ultima_key,
     "cacador": f"{estado['pos_cacador'][0]},{estado['pos_cacador'][1]}" if estado["fase"] != "preparacao" else None,
+    "cacadorSprite": cacador_b64,
     "interativo": (papel == "necromante" and estado["fase"] == "preparacao")
 })
 
@@ -512,30 +610,48 @@ for (let r = 0; r < data.rows; r++) {{
         cell.style.fontSize = "clamp(12px, 2vw, 24px)";
         cell.style.userSelect = "none";
 
+        if (data.zonas[key]) {{
+            cell.style.background = data.zonas[key];
+        }}
         if (pilares.has(key)) {{
-            cell.style.background = "rgba(180, 40, 40, 0.15)";
+            cell.style.background = "rgba(180, 40, 40, 0.22)";
         }} else if (key === data.largada) {{
             cell.innerText = "🚪";
-            cell.style.background = "rgba(46, 204, 113, 0.25)";
+            cell.style.background = "rgba(46, 204, 113, 0.28)";
         }} else if (key === data.saida) {{
             cell.innerText = "🏁";
-            cell.style.background = "rgba(241, 196, 15, 0.25)";
+            cell.style.background = "rgba(241, 196, 15, 0.28)";
         }} else if (protegidas.has(key) && data.interativo) {{
-            cell.style.background = "rgba(52, 152, 219, 0.15)";
+            cell.style.background = "rgba(52, 152, 219, 0.20)";
         }}
 
         if (data.itens[key]) {{
             cell.innerText = data.itens[key];
         }}
+        if (data.ultima === key && data.interativo) {{
+            cell.style.outline = "2px solid #f5d78e";
+            cell.style.outlineOffset = "-2px";
+        }}
         if (data.cacador === key) {{
-            cell.innerText = "🗡️";
             cell.style.background = "rgba(231, 76, 60, 0.35)";
             cell.style.borderRadius = "6px";
+            if (data.cacadorSprite) {{
+                const img = document.createElement("img");
+                img.src = "data:image/png;base64," + data.cacadorSprite;
+                img.style.width = "88%";
+                img.style.height = "88%";
+                img.style.objectFit = "contain";
+                cell.innerText = "";
+                cell.appendChild(img);
+            }} else {{
+                cell.innerText = "🏹";
+            }}
         }}
 
         if (data.interativo && !pilares.has(key)) {{
+            const zonaNum = c <= 4 ? 1 : (c <= 9 ? 2 : (c <= 14 ? 3 : 4));
             cell.style.cursor = "pointer";
-            cell.title = `Linha ${{r+1}}, Coluna ${{c+1}}`;
+            cell.title = `L${{r+1}}, C${{c+1}} • Zona ${{zonaNum}}`;
             cell.onclick = () => {{
                 const inputs = window.parent.document.querySelectorAll("input[type='number']");
                 if (inputs.length >= 2) {{
@@ -547,7 +663,7 @@ for (let r = 0; r < data.rows; r++) {{
                 }}
                 const btns = window.parent.document.querySelectorAll("button");
                 for (const b of btns) {{
-                    if (b.textContent && b.textContent.includes("Aplicar Casa")) {{
+                    if (b.textContent && b.textContent.includes("Aplicar")) {{
                         b.click();
                         break;
                     }}
@@ -566,6 +682,7 @@ with st.expander("📜 Registro da Noite", expanded=False):
     for linha in estado["log"]:
         st.write(linha)
 
-if auto_sync and estado["fase"] != "fim":
+editando_agora = (papel == "necromante" and estado["fase"] == "preparacao")
+if auto_sync and estado["fase"] != "fim" and not editando_agora:
     time.sleep(3)
     st.rerun()
